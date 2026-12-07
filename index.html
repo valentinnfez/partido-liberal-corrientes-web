@@ -72,12 +72,13 @@ tr.pr{background:rgba(212,160,23,.30)}tr.pr td{font-weight:700;border-bottom-col
 <div id="authForms">
 <div class="tabs" style="margin-top:12px"><button id="tabL" class="on" onclick="authTab('login')">Ingresar</button><button id="tabR" onclick="authTab('reg')">Registrarse</button></div>
 <div id="frmLogin">
-<label for="liU">Usuario</label><input id="liU" autocomplete="username">
+<label for="liU">Usuario o correo electrónico</label><input id="liU" autocomplete="username">
 <label for="liP">Contraseña</label><input id="liP" type="password" autocomplete="current-password" onkeydown="if(event.key=='Enter')ingresar()">
 <button class="on" style="width:100%;margin-top:14px" onclick="ingresar()">Ingresar</button></div>
 <div id="frmReg" style="display:none">
 <label for="rgN">Nombre y apellido</label><input id="rgN" autocomplete="name">
 <label for="rgU">Usuario</label><input id="rgU" autocomplete="username" placeholder="ej: juan.perez">
+<label for="rgE">Correo electrónico</label><input id="rgE" type="email" autocomplete="email" placeholder="ej: juan@gmail.com">
 <label for="rgP">Contraseña (mínimo 6 caracteres)</label><input id="rgP" type="password" autocomplete="new-password" onkeydown="if(event.key=='Enter')registrar()">
 <label for="rgP2">Repetir contraseña</label><input id="rgP2" type="password" autocomplete="new-password" onkeydown="if(event.key=='Enter')registrar()">
 <button class="on" style="width:100%;margin-top:14px" onclick="registrar()">Crear cuenta</button></div>
@@ -87,6 +88,9 @@ tr.pr{background:rgba(212,160,23,.30)}tr.pr td{font-weight:700;border-bottom-col
 </div></div>
 <main id="m"></main>
 <script src="assets/capacitor-bridge.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
 <script src="assets/chart.umd.min.js"></script>
 <script>
 try{const s=localStorage.getItem("pl_tema");if(s)document.documentElement.dataset.theme=s}catch(e){}
@@ -120,7 +124,12 @@ let USU=[];try{USU=JSON.parse(localStorage.getItem("pl_usuarios")||"[]")}catch(e
 let SES="";try{SES=localStorage.getItem("pl_sesion")||""}catch(e){}
 let accPend=null;
 const usave=()=>{try{localStorage.setItem("pl_usuarios",JSON.stringify(USU))}catch(e){}};
-const usuarioActual=()=>USU.find(u=>u.u==SES)||null;
+// ---- Firebase (cuentas y asistencia compartidas entre dispositivos).
+// Pegar aca la configuracion del proyecto (consola de Firebase > Configuracion del proyecto > Tus apps > App web):
+const FIREBASE_CFG=null; // {"apiKey":"...","authDomain":"...","projectId":"...","storageBucket":"...","messagingSenderId":"...","appId":"..."}
+let FB=null,FBUSER=null;
+try{if(FIREBASE_CFG&&FIREBASE_CFG.apiKey&&typeof firebase!=="undefined"){firebase.initializeApp(FIREBASE_CFG);FB=firebase.firestore()}}catch(e){FB=null}
+const usuarioActual=()=>FB?(FBUSER||null):USU.find(u=>u.u==SES)||null;
 async function phash(s){try{if(crypto&&crypto.subtle){const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("pl:"+s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}}catch(e){}let h=5381;for(const c of s)h=(h*33+c.charCodeAt(0))>>>0;return "x"+h}
 function authLabel(){const b=$("ba"),u=usuarioActual();if(b)b.textContent=u?"👤 "+u.u+" ▾":"👤 Ingresar"}
 const authAviso=()=>usuarioActual()?"":`<p class="note">🔒 Para marcar presentes y cargar datos necesitás iniciar sesión. <button class="ed" onclick="abrirCuenta('login')">Ingresar / Registrarse</button></p>`;
@@ -134,19 +143,37 @@ function abrirCuenta(tab){const u=usuarioActual(),ov=$("authOv");if(!ov)return;
 function authTab(t){const L=t=="login";$("frmLogin").style.display=L?"block":"none";$("frmReg").style.display=L?"none":"block";$("tabL").classList.toggle("on",L);$("tabR").classList.toggle("on",!L);const e=$("authErr");if(e)e.textContent=""}
 function cerrarCuenta(){const ov=$("authOv");if(ov)ov.classList.remove("abierto");accPend=null}
 function entrarOk(){const f=accPend;cerrarCuenta();authLabel();if(f)f();else{const y=scrollY;rr();scrollTo(0,y)}}
-function cerrarsesion(){SES="";try{localStorage.removeItem("pl_sesion")}catch(e){}cerrarCuenta();authLabel();const y=scrollY;rr();scrollTo(0,y)}
-async function registrar(){const nom=$("rgN").value.trim(),u=$("rgU").value.trim().toLowerCase(),p1=$("rgP").value,p2=$("rgP2").value,err=$("authErr"),f=m=>{err.textContent=m};
+function cerrarsesion(){if(FB){try{firebase.auth().signOut()}catch(e){}FBUSER=null}SES="";try{localStorage.removeItem("pl_sesion")}catch(e){}cerrarCuenta();authLabel();const y=scrollY;rr();scrollTo(0,y)}
+async function fbPerfil(u){let nom=u.displayName||"",usu=(u.email||"").split("@")[0];try{const d=await FB.collection("usuarios").doc(u.uid).get();if(d.exists){const x=d.data();nom=x.nombre||nom;usu=x.usuario||usu}}catch(e){}return{uid:u.uid,n:nom||usu,u:usu,email:u.email||""}}
+async function registrar(){const nom=$("rgN").value.trim(),u=$("rgU").value.trim().toLowerCase(),em=$("rgE").value.trim().toLowerCase(),p1=$("rgP").value,p2=$("rgP2").value,err=$("authErr"),f=m=>{err.textContent=m};
   if(nom.length<2)return f("Escribí tu nombre y apellido.");
   if(!/^[a-z0-9._-]{3,}$/.test(u))return f("El usuario debe tener al menos 3 caracteres: letras, números, punto, guión o guión bajo.");
-  if(USU.some(x=>x.u==u))return f("Ese usuario ya existe. Iniciá sesión o elegí otro nombre.");
   if(p1.length<6)return f("La contraseña debe tener al menos 6 caracteres.");
   if(p1!=p2)return f("Las contraseñas no coinciden.");
-  USU.push({n:nom,u,p:await phash(p1)});usave();SES=u;try{localStorage.setItem("pl_sesion",SES)}catch(e){}entrarOk()}
+  if(FB){
+    if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em))return f("Escribí un correo electrónico válido: con ese correo vas a iniciar sesión en cualquier dispositivo.");
+    try{
+      const q=await FB.collection("usuarios").where("usuario","==",u).limit(1).get();if(!q.empty)return f("Ese usuario ya existe. Iniciá sesión o elegí otro nombre.");
+      const cr=await firebase.auth().createUserWithEmailAndPassword(em,p1);await cr.user.updateProfile({displayName:nom});
+      await FB.collection("usuarios").doc(cr.user.uid).set({nombre:nom,usuario:u,email:em,creado:firebase.firestore.FieldValue.serverTimestamp()});
+      FBUSER={uid:cr.user.uid,n:nom,u,email:em};entrarOk();
+    }catch(e){f(e.code=="auth/email-already-in-use"?"Ese correo ya tiene una cuenta. Iniciá sesión con tu correo.":e.code=="auth/weak-password"?"La contraseña es muy débil (mínimo 6 caracteres).":e.code=="auth/invalid-email"?"El correo electrónico no es válido.":"No se pudo crear la cuenta. Revisá la conexión e intentá de nuevo.")}
+    return;
+  }
+  if(USU.some(x=>x.u==u))return f("Ese usuario ya existe. Iniciá sesión o elegí otro nombre.");
+  USU.push({n:nom,u,e:em,p:await phash(p1)});usave();SES=u;try{localStorage.setItem("pl_sesion",SES)}catch(e){}entrarOk()}
 async function ingresar(){const u=$("liU").value.trim().toLowerCase(),p=$("liP").value,err=$("authErr"),f=m=>{err.textContent=m};
+  if(FB){
+    if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(u))return f("Ingresá con el correo electrónico que usaste al registrarte.");
+    try{const cr=await firebase.auth().signInWithEmailAndPassword(u,p);FBUSER=await fbPerfil(cr.user);entrarOk()}
+    catch(e){f(e.code=="auth/wrong-password"||e.code=="auth/invalid-credential"?"Contraseña incorrecta.":e.code=="auth/user-not-found"?"No existe una cuenta con ese correo. Registrate primero.":"No se pudo iniciar sesión. Revisá la conexión e intentá de nuevo.")}
+    return;
+  }
   const x=USU.find(v=>v.u==u);if(!x)return f("No existe un usuario con ese nombre. Registrate primero.");
   if(x.p!=await phash(p))return f("Contraseña incorrecta.");
   SES=x.u;try{localStorage.setItem("pl_sesion",SES)}catch(e){}entrarOk()}
 document.addEventListener("keydown",e=>{if(e.key=="Escape")cerrarCuenta()});
+if(FB){firebase.auth().onAuthStateChanged(async fu=>{FBUSER=fu?await fbPerfil(fu):null;authLabel();const y=scrollY;rr();scrollTo(0,y)});sincronizarFB()}
 async function init(){tlabel();authLabel();
   try{const u=Uint8Array.from(atob(B64),c=>c.charCodeAt(0));
   D=JSON.parse(await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream("gzip"))).text());}
@@ -288,10 +315,10 @@ function conv(){
   }
   $("m").innerHTML=h;map("c");upd();
 }
-function tg(n,j,v,el){if(!conSesion(()=>{tg(n,j,v,el);if(el)el.checked=v})){if(el)el.checked=!v;return}const k=ky(n,cn(n)[j]);v?AS.add(k):AS.delete(k);sv_();upd()}
-function all_(n,v){if(!conSesion(()=>all_(n,v)))return;cn(n).forEach(x=>v?AS.add(ky(n,x)):AS.delete(ky(n,x)));sv_();$("cv"+CVL.indexOf(n)).querySelectorAll("input").forEach(i=>i.checked=v);upd()}
+function tg(n,j,v,el){if(!conSesion(()=>{tg(n,j,v,el);if(el)el.checked=v})){if(el)el.checked=!v;return}const k=ky(n,cn(n)[j]);v?AS.add(k):AS.delete(k);sv_();fbMarca("presentes_convencion",k,v,{localidad:n,nombre:cn(n)[j].n,rol:cn(n)[j].r});upd()}
+function all_(n,v){if(!conSesion(()=>all_(n,v)))return;cn(n).forEach(x=>{v?AS.add(ky(n,x)):AS.delete(ky(n,x));fbMarca("presentes_convencion",ky(n,x),v,{localidad:n,nombre:x.n,rol:x.r})});sv_();$("cv"+CVL.indexOf(n)).querySelectorAll("input").forEach(i=>i.checked=v);upd()}
 function rst(){if(!conSesion(()=>rst()))return;const b=$("rsb");if(!rs){rs=true;b.textContent="¿Seguro? Tocá de nuevo para borrar toda la asistencia";setTimeout(()=>{rs=false;const e=$("rsb");if(e)e.textContent="Reiniciar asistencia"},4000);return}
-  rs=false;AS=new Set();sv_();document.querySelectorAll(".cvl input").forEach(i=>i.checked=false);b.textContent="Reiniciar asistencia";upd()}
+  rs=false;AS=new Set();sv_();fbBorrarTodo("presentes_convencion");document.querySelectorAll(".cvl input").forEach(i=>i.checked=false);b.textContent="Reiniciar asistencia";upd()}
 function upd(){
   const nt=CVL.reduce((s,n)=>s+tn(n),0),ns=CVL.reduce((s,n)=>s+sn(n),0),p=CVL.reduce((s,n)=>s+pres(n),0);
   $("k1").textContent=f(nt);$("k2").textContent=f(ns);$("k3").textContent=f(p);$("k4").textContent=CVL.filter(n=>pres(n)).length+" de "+CVL.length;
@@ -367,12 +394,21 @@ function ceCard(){
   return `<div class="card"><h2>Registro de asistencia · Comité Ejecutivo</h2><div class="kpis" style="margin:0 0 12px"><div class="kpi" style="border-left-color:#2e9e5b"><b id="cp"></b><span>Presentes</span></div><div class="kpi"><b id="cq1"></b><span>Titulares presentes</span></div><div class="kpi"><b id="cq2"></b><span>Suplentes presentes</span></div></div>
   <div class="row"><button onclick="allc(true)">Todos presentes</button><button onclick="allc(false)">Ninguno</button><span class="sp"></span><button onclick="pdfCE()">Descargar asistencia (PDF)</button><button id="rsc" onclick="rstc()">Reiniciar asistencia</button></div>
   ${CEM.map((m,i)=>{const ci=CTK.push(m.e)-1;return `<div class="cr"><label class="cl"><input type="checkbox" id="cc${i}" ${AC.has(kce(m))?"checked":""} onchange="tgc(${i},this.checked,this)"><span>${esc(m.e[0])}</span><span class="bg ${m.r=="T"?"":"sp2"}">${m.r=="T"?"Titular":"Suplente"}</span>${i==0?' <span class="bg au">Presidente</span>':""}</label><span id="ct${ci}" class="cc">${ctc(ci)}</span></div>`}).join("")}<p class="note">La asistencia y los contactos se guardan en este dispositivo y navegador.</p>${authAviso()}</div>`}
-function tgc(i,v,el){if(!conSesion(()=>{tgc(i,v,el);if(el)el.checked=v})){if(el)el.checked=!v;return}const k=kce(CEM[i]);v?AC.add(k):AC.delete(k);acs();upc()}
-function allc(v){if(!conSesion(()=>allc(v)))return;CEM.forEach((m,i)=>{v?AC.add(kce(m)):AC.delete(kce(m));const e=$("cc"+i);if(e)e.checked=v});acs();upc()}
+function tgc(i,v,el){if(!conSesion(()=>{tgc(i,v,el);if(el)el.checked=v})){if(el)el.checked=!v;return}const k=kce(CEM[i]);v?AC.add(k):AC.delete(k);acs();fbMarca("presentes_comite",k,v,{nombre:CEM[i].e[0],rol:CEM[i].r});upc()}
+function allc(v){if(!conSesion(()=>allc(v)))return;CEM.forEach((m,i)=>{v?AC.add(kce(m)):AC.delete(kce(m));fbMarca("presentes_comite",kce(m),v,{nombre:m.e[0],rol:m.r});const e=$("cc"+i);if(e)e.checked=v});acs();upc()}
 function rstc(){if(!conSesion(()=>rstc()))return;const b=$("rsc");if(!rsF){rsF=true;b.textContent="¿Seguro? Tocá de nuevo para borrar toda la asistencia";setTimeout(()=>{rsF=false;const e=$("rsc");if(e)e.textContent="Reiniciar asistencia"},4000);return}
-  rsF=false;AC=new Set();acs();CEM.forEach((m,i)=>{const e=$("cc"+i);if(e)e.checked=false});b.textContent="Reiniciar asistencia";upc()}
+  rsF=false;AC=new Set();acs();fbBorrarTodo("presentes_comite");CEM.forEach((m,i)=>{const e=$("cc"+i);if(e)e.checked=false});b.textContent="Reiniciar asistencia";upc()}
 function upc(){const p=CEM.filter(m=>AC.has(kce(m))),pt=p.filter(m=>m.r=="T").length;
   $("cp").textContent=p.length+" de "+CEM.length;$("cq1").textContent=pt+" de "+D.prov.ce.T.length;$("cq2").textContent=(p.length-pt)+" de "+D.prov.ce.S.length}
+// ---- asistencia compartida (Firebase): dos dispositivos marcan en simultaneo y se ven en tiempo real
+function fbId(clave){let h=5381;for(const c of clave)h=(h*33+c.charCodeAt(0))>>>0;return clave.normalize("NFD").replace(/[^a-zA-Z0-9]+/g,"_").replace(/^_+|_+$/g,"").slice(0,90)+"_"+h.toString(36)}
+function fbMarca(col,clave,v,extra){if(!FB||!FBUSER)return;const ref=FB.collection(col).doc(fbId(clave));if(v)ref.set(Object.assign({clave},extra,{por:FBUSER.n+" ("+FBUSER.u+")",cuando:firebase.firestore.FieldValue.serverTimestamp()})).catch(e=>console.log("sync",e));else ref.delete().catch(e=>console.log("sync",e))}
+function fbBorrarTodo(col){if(!FB)return;FB.collection(col).get().then(s=>s.forEach(d=>d.ref.delete().catch(()=>{}))).catch(()=>{})}
+function pintarAsist(){document.querySelectorAll(".cvl").forEach((card,i)=>{const n=CVL[i];if(!n)return;card.querySelectorAll("input[type=checkbox]").forEach((inp,j)=>{const x=cn(n)[j];if(x)inp.checked=AS.has(ky(n,x))})});if($("k1"))upd()}
+function pintarCE(){CEM.forEach((m,i)=>{const e=$("cc"+i);if(e)e.checked=AC.has(kce(m))});if($("cp")&&D&&D.prov)upc()}
+function sincronizarFB(){if(!FB)return;
+  FB.collection("presentes_convencion").onSnapshot(s=>{AS=new Set();s.forEach(d=>{const c=d.data().clave;if(c)AS.add(c)});try{sv_()}catch(e){}pintarAsist()},e=>console.log("sync",e));
+  FB.collection("presentes_comite").onSnapshot(s=>{AC=new Set();s.forEach(d=>{const c=d.data().clave;if(c)AC.add(c)});try{acs()}catch(e){}pintarCE()},e=>console.log("sync",e));}
 async function pdfCE(){
   const d=mkd(),nT=D.prov.ce.T.length,p=CEM.filter(m=>AC.has(kce(m))),au=CEM.filter(m=>!AC.has(kce(m))),pt=p.filter(m=>m.r=="T").length;
   d.tx("Partido Liberal - Corrientes",16,1,40,"0 0.66 0.91");d.tx("Comité Ejecutivo: control de asistencia",13,1);d.tx("Generado el "+fecha(),9);d.gap(6);
@@ -556,7 +592,7 @@ init();
 </script>
 <script>
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
-  addEventListener("load", () => navigator.serviceWorker.register("sw.js?v=4").catch(() => {}));
+  addEventListener("load", () => navigator.serviceWorker.register("sw.js?v=5").catch(() => {}));
 }
 </script>
 </body></html>

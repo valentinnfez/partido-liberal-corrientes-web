@@ -1,4 +1,4 @@
-const CACHE = "partido-liberal-v4";
+const CACHE = "partido-liberal-v5";
 const ASSETS = [
   "./",
   "./index.html",
